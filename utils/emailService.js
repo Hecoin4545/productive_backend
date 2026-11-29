@@ -276,8 +276,97 @@ If you did not request this verification, please safely ignore this email.
   }
 }
 
+function escapeHtml(str = '') {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Send a structured competition/event reminder email listing remaining items & approaching timeline phases.
+ */
+async function sendPlanReminderEmail(email, name = '', plan, summary = {}) {
+  const transporter = createTransporter();
+  if (!transporter) {
+    console.warn('[PLAN REMINDER EMAIL] SMTP credentials not configured; skipping email dispatch.');
+    return { success: false, skipped: true, reason: 'Email service is not configured on server.' };
+  }
+
+  const senderEmail = getSenderAddress(process.env.EMAIL_USER.trim());
+  const greeting = name ? `Hi ${escapeHtml(name)},` : 'Hello,';
+  const title = escapeHtml(plan.title || 'Scheduled Event');
+  const countdownText = escapeHtml(summary.countdownText || 'Upcoming');
+  const pendingPrep = Array.isArray(summary.pendingPrep) ? summary.pendingPrep : [];
+  const pendingPhases = Array.isArray(summary.pendingPhases) ? summary.pendingPhases : [];
+
+  const prepHtml = pendingPrep.length > 0
+    ? pendingPrep.slice(0, 8).map(item => `<li style="margin-bottom:6px;">☐ ${escapeHtml(item.label)}</li>`).join('')
+    : '<li style="color:#64748b;">All prep checklist items completed.</li>';
+
+  const phasesHtml = pendingPhases.length > 0
+    ? pendingPhases.slice(0, 6).map(ph => `<li style="margin-bottom:6px;"><strong>${escapeHtml(ph.date || '')} ${escapeHtml(ph.startTime || '')}–${escapeHtml(ph.endTime || '')}</strong> · ${escapeHtml(ph.title)}</li>`).join('')
+    : '<li style="color:#64748b;">No remaining schedule phases.</li>';
+
+  const htmlContent = `
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
+<body style="margin:0;padding:0;background:#f4f2eb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#141413;">
+  <div style="max-width:560px;margin:32px auto;background:#ffffff;border:1px solid #e5e2da;border-radius:4px;overflow:hidden;">
+    <div style="padding:20px 24px;background:#141413;color:#ffffff;">
+      <div style="font-family:monospace;font-size:11px;letter-spacing:1.4px;color:#fca5a5;margin-bottom:6px;">■ ARCSTEP MISSION REMINDER</div>
+      <h1 style="margin:0;font-size:20px;line-height:1.3;">${title}</h1>
+      <div style="margin-top:8px;font-family:monospace;font-size:12px;color:#e2e8f0;">STATUS: ${countdownText}</div>
+    </div>
+    <div style="padding:24px;">
+      <p style="margin:0 0 16px;font-size:14px;">${greeting}</p>
+      <p style="margin:0 0 18px;font-size:14px;color:#5c5b56;line-height:1.5;">
+        Here is your scheduled check-in for <strong>${title}</strong> — items still left and upcoming timeline blocks:
+      </p>
+      <div style="margin-bottom:18px;padding:14px 16px;background:#fafaf9;border:1px solid #e5e2da;">
+        <div style="font-family:monospace;font-size:11px;font-weight:700;letter-spacing:0.8px;margin-bottom:8px;color:#e03e2d;">THINGS LEFT (${pendingPrep.length})</div>
+        <ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.5;">${prepHtml}</ul>
+      </div>
+      <div style="margin-bottom:18px;padding:14px 16px;background:#fafaf9;border:1px solid #e5e2da;">
+        <div style="font-family:monospace;font-size:11px;font-weight:700;letter-spacing:0.8px;margin-bottom:8px;color:#2563eb;">REMAINING TIMELINE PHASES (${pendingPhases.length})</div>
+        <ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.5;">${phasesHtml}</ul>
+      </div>
+    </div>
+    <div style="padding:14px 24px;background:#fafaf9;border-top:1px solid #e5e2da;font-family:monospace;font-size:11px;color:#8c8a82;">
+      Arcstep Competition & Event Planner
+    </div>
+  </div>
+</body>
+</html>`;
+
+  const textLines = [
+    `Arcstep Mission Reminder: ${plan.title}`,
+    `Status: ${summary.countdownText || 'Upcoming'}`,
+    '',
+    `Checklist items left (${pendingPrep.length}):`,
+    ...pendingPrep.slice(0, 8).map(i => ` - [ ] ${i.label}`),
+    '',
+    `Remaining timeline phases (${pendingPhases.length}):`,
+    ...pendingPhases.slice(0, 6).map(p => ` - ${p.date || ''} ${p.startTime || ''}–${p.endTime || ''}: ${p.title}`)
+  ];
+
+  const info = await transporter.sendMail({
+    from: senderEmail,
+    to: email,
+    subject: `[Arcstep Reminder] ${plan.title} (${summary.countdownText || 'Upcoming'})`,
+    text: textLines.join('\n'),
+    html: htmlContent
+  });
+
+  return { success: true, messageId: info.messageId };
+}
+
 module.exports = {
   generateOTP,
   sendVerificationEmail,
+  sendPlanReminderEmail,
   createTransporter
 };

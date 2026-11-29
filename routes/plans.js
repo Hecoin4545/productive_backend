@@ -2,6 +2,8 @@ const express = require('express');
 const router = express.Router();
 const auth = require('../middleware/auth');
 const PlanEvent = require('../models/PlanEvent');
+const User = require('../models/User');
+const { sendPlanReminderEmail } = require('../utils/emailService');
 
 const UPDATABLE_FIELDS = [
   'title',
@@ -26,7 +28,8 @@ const UPDATABLE_FIELDS = [
   'schedule',
   'prepChecklist',
   'links',
-  'notes'
+  'notes',
+  'reminderConfig'
 ];
 
 // Get all plan events for user
@@ -107,13 +110,21 @@ router.put('/:id', auth, async (req, res) => {
     const updates = { updatedAt: Date.now() };
     for (const field of UPDATABLE_FIELDS) {
       if (req.body[field] !== undefined) {
-        updates[field] = req.body[field];
+        if (field === 'reminderConfig' && req.body.reminderConfig && typeof req.body.reminderConfig === 'object') {
+          for (const [k, v] of Object.entries(req.body.reminderConfig)) {
+            if (v !== undefined) {
+              updates[`reminderConfig.${k}`] = v;
+            }
+          }
+        } else {
+          updates[field] = req.body[field];
+        }
       }
     }
 
     const plan = await PlanEvent.findOneAndUpdate(
       { _id: req.params.id, userId: req.userId },
-      updates,
+      { $set: updates },
       { new: true, runValidators: true }
     );
 
@@ -125,6 +136,55 @@ router.put('/:id', auth, async (req, res) => {
   } catch (error) {
     console.error('Update plan error:', error);
     res.status(500).json({ success: false, message: error.message || 'Server error' });
+  }
+});
+
+// Send reminder email for a plan event (respects interval throttle unless force=true)
+router.post('/:id/send-reminder-email', auth, async (req, res) => {
+  try {
+    const plan = await PlanEvent.findOne({ _id: req.params.id, userId: req.userId });
+    if (!plan) {
+      return res.status(404).json({ success: false, message: 'Plan event not found' });
+    }
+
+    const force = Boolean(req.body?.force);
+    const intervalMs = Math.max(5, plan.reminderConfig?.intervalMinutes || 60) * 60 * 1000;
+    const lastSent = plan.reminderConfig?.lastEmailSentAt ? new Date(plan.reminderConfig.lastEmailSentAt).getTime() : 0;
+
+    if (!force && lastSent && (Date.now() - lastSent) < intervalMs * 0.9) {
+      return res.json({ success: true, skipped: true, reason: 'Already sent within current interval' });
+    }
+
+    const user = await User.findById(req.userId).select('name email');
+    if (!user?.email) {
+      return res.status(400).json({ success: false, message: 'User email not found' });
+    }
+
+    const pendingPrep = (plan.prepChecklist || []).filter(i => !i.done);
+    const pendingPhases = (plan.schedule || []).filter(p => !p.completed);
+    const result = await sendPlanReminderEmail(user.email, user.name, plan, {
+      countdownText: req.body?.countdownText || 'Scheduled Check-in',
+      pendingPrep,
+      pendingPhases
+    });
+
+    if (result.success) {
+      plan.reminderConfig = {
+        ...(plan.reminderConfig?.toObject ? plan.reminderConfig.toObject() : (plan.reminderConfig || {})),
+        lastEmailSentAt: new Date()
+      };
+      await plan.save();
+    }
+
+    res.json({
+      success: result.success,
+      skipped: Boolean(result.skipped),
+      message: result.skipped ? result.reason : 'Reminder email dispatched',
+      data: plan
+    });
+  } catch (error) {
+    console.error('Send plan reminder email error:', error);
+    res.status(500).json({ success: false, message: error.message || 'Could not send reminder email' });
   }
 });
 

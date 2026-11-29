@@ -84,6 +84,49 @@ const linkSchema = new mongoose.Schema({
   }
 }, { _id: true });
 
+const reminderConfigSchema = new mongoose.Schema({
+  enabled: {
+    type: Boolean,
+    default: true
+  },
+  intervalMinutes: {
+    type: Number,
+    default: 60,
+    min: 5,
+    max: 1440
+  },
+  leadMinutes: {
+    type: Number,
+    default: 30,
+    min: 5,
+    max: 1440
+  },
+  notifyDesktop: {
+    type: Boolean,
+    default: true
+  },
+  notifySound: {
+    type: Boolean,
+    default: true
+  },
+  notifyEmail: {
+    type: Boolean,
+    default: false
+  },
+  lastRemindedAt: {
+    type: Date,
+    default: null
+  },
+  lastEmailSentAt: {
+    type: Date,
+    default: null
+  },
+  snoozedUntil: {
+    type: Date,
+    default: null
+  }
+}, { _id: false });
+
 const planEventSchema = new mongoose.Schema({
   userId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -183,6 +226,10 @@ const planEventSchema = new mongoose.Schema({
   notes: {
     type: String,
     default: ''
+  },
+  reminderConfig: {
+    type: reminderConfigSchema,
+    default: () => ({})
   },
   createdAt: {
     type: Date,
