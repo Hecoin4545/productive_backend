@@ -83,6 +83,7 @@ app.use('/api/dashboard', require('./routes/dashboard'));
 app.use('/api/analytics', require('./routes/analytics'));
 app.use('/api/resources', require('./routes/resources'));
 app.use('/api/search', require('./routes/search'));
+app.use('/api/plans', require('./routes/plans'));
 
 // Health check — works even without a DB connection
 app.get('/api/health', (req, res) => {
